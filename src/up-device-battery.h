@@ -89,6 +89,12 @@ typedef struct {
 		} charge;
 	};
 
+	/* Optional uncompensated nominal capacity (Ah) for battery health */
+	struct {
+		gdouble full;
+		gdouble design;
+	} nominal_charge;
+
 	UpDeviceTechnology technology;
 	gdouble voltage_design;
 	gint charge_cycles;
