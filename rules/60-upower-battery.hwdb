@@ -4,7 +4,10 @@
 #   60-upower-battery.rules
 #
 # Match string format:
-# battery:<kernel>:<model_name>:dmi:<dmi pattern>
+# battery:<kernel>:<model_name>:<dmi modalias>
+# On systems without DMI (/sys/class/dmi/id/modalias absent, e.g. devicetree
+# platforms), the trailing modalias is empty:
+# battery:<kernel>:<model_name>:
 #
 # The kernel is the name of battery in /sys/class/power_supply for
 # differentiating between multiple batteries.
@@ -31,5 +34,5 @@
 # CHARGE_LIMIT=60,80 (charge_control_start_threshold is 60 and charge_control_end_threshold is 80.)
 # CHARGE_LIMIT=_,80 (charge_control_start_threshold will be skipped and charge_control_end_threshold is 80.)
 
-battery:*:*:dmi:*
+battery:*:*:*
  CHARGE_LIMIT=75,80
