@@ -459,6 +459,17 @@ up_device_supply_battery_refresh (UpDevice *device,
 		info.energy.design = 0.0;
 	}
 
+	if (g_udev_device_has_sysfs_attr (native, "charge_full_nominal") &&
+	    g_udev_device_has_sysfs_attr (native, "charge_full_design")) {
+		gdouble nominal_full = g_udev_device_get_sysfs_attr_as_double_uncached (native, "charge_full_nominal") / 1000000.0;
+		gdouble charge_design = g_udev_device_get_sysfs_attr_as_double_uncached (native, "charge_full_design") / 1000000.0;
+
+		if (nominal_full > 0.0 && charge_design > 0.0) {
+			info.nominal_charge.full = nominal_full;
+			info.nominal_charge.design = charge_design;
+		}
+	}
+
 	technology = get_sysfs_attr_uncached (native, "technology");
 	info.technology = up_convert_device_technology (technology);
 

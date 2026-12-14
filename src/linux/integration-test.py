@@ -3038,6 +3038,107 @@ class Tests(dbusmock.DBusTestCase):
         self.assertEqual(self.get_dbus_dev_property(device, "TimeToEmpty"), 0)
         self.assertEqual(self.get_dbus_dev_property(device, "TimeToFull"), 0)
 
+    def test_battery_nominal_charge_capacity(self):
+        """charge_full_nominal drives Capacity while EnergyFull stays on dynamic FCC."""
+        path = "/sys/class/power_supply/macsmc-battery"
+        self.testbed.add_device(
+            "power_supply",
+            "macsmc-battery",
+            None,
+            [
+                "type",
+                "Battery",
+                "present",
+                "1",
+                "model_name",
+                "synthetic",
+                "status",
+                "Discharging",
+                "charge_full_design",
+                "8579000",
+                "charge_full",
+                "8143000",
+                "charge_full_nominal",
+                "8387000",
+                "charge_now",
+                "8143000",
+                "energy_full_design",
+                "97800600",
+                "energy_full",
+                "92830200",
+                "energy_now",
+                "92830200",
+                "voltage_now",
+                "12900000",
+                "power_now",
+                "5000000",
+                "current_now",
+                "-400000",
+                "capacity",
+                "100",
+            ],
+            [],
+        )
+        self.start_daemon()
+        devices = self.proxy.EnumerateDevices()
+        self.assertEqual(len(devices), 1)
+        device = devices[0]
+
+        expected_health = 8387000 / 8579000 * 100.0
+        self.assertAlmostEqual(
+            self.get_dbus_dev_property(device, "EnergyFull"), 92.8302, places=3
+        )
+        self.assertAlmostEqual(
+            self.get_dbus_dev_property(device, "EnergyFullDesign"), 97.8006, places=3
+        )
+        self.assertAlmostEqual(
+            self.get_dbus_dev_property(device, "Capacity"), expected_health, places=2
+        )
+
+        # Dynamic charge_full dip must update EnergyFull without dragging Capacity down.
+        self.testbed.set_attribute(path, "charge_full", "7413000")
+        self.testbed.set_attribute(path, "energy_full", "84508200")
+        self.testbed.set_attribute(path, "energy_now", "84508200")
+        self.testbed.uevent(path, "change")
+        time.sleep(0.1)
+        self.assertAlmostEqual(
+            self.get_dbus_dev_property(device, "EnergyFull"), 84.5082, places=3
+        )
+        self.assertAlmostEqual(
+            self.get_dbus_dev_property(device, "Capacity"), expected_health, places=2
+        )
+
+        # energy_now > energy_full quirk adjusts EnergyFull without overwriting Capacity.
+        self.testbed.set_attribute(path, "energy_now", "90000000")
+        self.testbed.uevent(path, "change")
+        time.sleep(0.1)
+        self.assertAlmostEqual(
+            self.get_dbus_dev_property(device, "EnergyFull"), 90.0, places=3
+        )
+        self.assertAlmostEqual(
+            self.get_dbus_dev_property(device, "Capacity"), expected_health, places=2
+        )
+
+        # Nominal above design clamps Capacity to 100%.
+        self.testbed.set_attribute(path, "charge_full_nominal", "9000000")
+        self.testbed.uevent(path, "change")
+        time.sleep(0.1)
+        self.assertAlmostEqual(
+            self.get_dbus_dev_property(device, "Capacity"), 100.0, places=2
+        )
+
+        # Invalid/zero nominal falls back to energy_full / energy_full_design.
+        self.testbed.set_attribute(path, "charge_full_nominal", "0")
+        self.testbed.set_attribute(path, "energy_full", "84508200")
+        self.testbed.set_attribute(path, "energy_now", "84508200")
+        self.testbed.uevent(path, "change")
+        time.sleep(0.1)
+        self.assertAlmostEqual(
+            self.get_dbus_dev_property(device, "Capacity"),
+            84508200 / 97800600 * 100.0,
+            places=2,
+        )
+
     def test_battery_zero_power_draw(self):
         """Battery with zero power draw, e.g. in a dual-battery system"""
 

@@ -44,6 +44,8 @@ typedef struct {
 	gdouble energy_full;
 	gdouble energy_full_reported;
 	gdouble energy_design;
+	gdouble nominal_charge_full;
+	gdouble nominal_charge_design;
 	gint charge_cycles;
 
 	gboolean trust_power_measurement;
@@ -236,6 +238,16 @@ up_device_battery_calc_capacity (gdouble energy_full, gdouble energy_design)
 	return 0.0;
 }
 
+static gdouble
+up_device_battery_current_capacity (UpDeviceBatteryPrivate *priv)
+{
+	if (priv->nominal_charge_full > 0.0 && priv->nominal_charge_design > 0.0)
+		return up_device_battery_calc_capacity (priv->nominal_charge_full,
+							priv->nominal_charge_design);
+	return up_device_battery_calc_capacity (priv->energy_full,
+						priv->energy_design);
+}
+
 void
 up_device_battery_report (UpDeviceBattery *self,
 			  UpBatteryValues *values,
@@ -320,7 +332,7 @@ up_device_battery_report (UpDeviceBattery *self,
 			priv->energy_full = values->energy.cur;
 			g_object_set (self,
 				      /* How healthy the battery is (clamp to 100% if it can hold more charge than expected) */
-				      "capacity", up_device_battery_calc_capacity (priv->energy_full, priv->energy_design),
+				      "capacity", up_device_battery_current_capacity (priv),
 				      "energy-full", priv->energy_full,
 				      NULL);
 		}
@@ -587,14 +599,19 @@ up_device_battery_update_info (UpDeviceBattery *self, UpBatteryInfo *info)
 		/* Force -1 for unknown value (where 0 is also an unknown value) */
 		charge_cycles = info->charge_cycles > 0 ? info->charge_cycles : -1;
 
-		if (energy_full != priv->energy_full_reported || energy_design != priv->energy_design) {
+		if (energy_full != priv->energy_full_reported ||
+		    energy_design != priv->energy_design ||
+		    info->nominal_charge.full != priv->nominal_charge_full ||
+		    info->nominal_charge.design != priv->nominal_charge_design) {
 			priv->energy_full = energy_full;
 			priv->energy_full_reported = energy_full;
 			priv->energy_design = energy_design;
+			priv->nominal_charge_full = info->nominal_charge.full;
+			priv->nominal_charge_design = info->nominal_charge.design;
 
 			g_object_set (self,
 			              /* How healthy the battery is (clamp to 100% if it can hold more charge than expected) */
-			              "capacity", up_device_battery_calc_capacity (priv->energy_full, priv->energy_design),
+			              "capacity", up_device_battery_current_capacity (priv),
 			              "energy-full", priv->energy_full,
 			              "energy-full-design", priv->energy_design,
 			              NULL);
@@ -613,6 +630,11 @@ up_device_battery_update_info (UpDeviceBattery *self, UpBatteryInfo *info)
 		priv->trust_power_measurement = FALSE;
 		priv->hw_data_len = 0;
 		priv->units = UP_BATTERY_UNIT_UNDEFINED;
+		priv->energy_full = 0.0;
+		priv->energy_full_reported = 0.0;
+		priv->energy_design = 0.0;
+		priv->nominal_charge_full = 0.0;
+		priv->nominal_charge_design = 0.0;
 
 		g_object_set (self,
 		              "is-present", FALSE,
