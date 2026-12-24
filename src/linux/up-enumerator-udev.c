@@ -98,6 +98,16 @@ is_macbook (gpointer data)
 	return GINT_TO_POINTER(g_str_has_prefix (product, "MacBook"));
 }
 
+/* The ACPI battery of Intel MacBooks reports a wrong capacity. Apple Silicon
+ * MacBooks share the product name prefix, but the capacity of macsmc-battery
+ * is the charge that the SMC reports for display. */
+static gboolean
+ignore_system_percentage (GUdevDevice *native)
+{
+	return g_strcmp0 (g_udev_device_get_name (native), "macsmc-battery") != 0 &&
+	       GPOINTER_TO_INT (is_macbook (NULL));
+}
+
 static UpDevice *
 device_new (UpEnumeratorUdev *self, GUdevDevice *native)
 {
@@ -114,7 +124,7 @@ device_new (UpEnumeratorUdev *self, GUdevDevice *native)
 		device = g_initable_new (UP_TYPE_DEVICE_SUPPLY_BATTERY, NULL, NULL,
 		                       "daemon", daemon,
 		                       "native", native,
-		                       "ignore-system-percentage", GPOINTER_TO_INT (is_macbook (NULL)),
+		                       "ignore-system-percentage", ignore_system_percentage (native),
 		                       NULL);
 		if (device)
 			return device;

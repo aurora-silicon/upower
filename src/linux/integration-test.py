@@ -2956,10 +2956,10 @@ class Tests(dbusmock.DBusTestCase):
         self.stop_daemon()
 
     def add_kernel_time_battery(self, name="macsmc-battery", status="Discharging",
-                                empty="3600", full="0", power="0"):
+                                empty="3600", full="0", power="0", capacity="80"):
         attrs = ["type", "Battery", "present", "1", "model_name", "synthetic",
                  "status", status, "energy_full", "40000000", "energy_full_design", "40000000",
-                 "energy_now", "32000000", "voltage_now", "12000000", "capacity", "80",
+                 "energy_now", "32000000", "voltage_now", "12000000", "capacity", capacity,
                  "power_now", power, "current_now", "0"]
         if empty is not None:
             attrs += ["time_to_empty_now", empty]
@@ -2970,6 +2970,15 @@ class Tests(dbusmock.DBusTestCase):
         devices = self.proxy.EnumerateDevices()
         self.assertEqual(len(devices), 1)
         return devices[0]
+
+    def test_macsmc_capacity_on_macbook(self):
+        """Apple Silicon MacBooks report the charge of the SMC, not energy_now / energy_full"""
+        self.testbed.add_device(
+            "virtual", "virtual/dmi", None,
+            ["id/product_name", "MacBook Pro (16-inch, M4 Pro)"], []
+        )
+        device = self.add_kernel_time_battery(capacity="82")
+        self.assertEqual(self.get_dbus_dev_property(device, "Percentage"), 82.0)
 
     def test_macsmc_kernel_time_at_zero_rate(self):
         device = self.add_kernel_time_battery()
