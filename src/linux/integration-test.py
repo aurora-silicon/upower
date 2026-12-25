@@ -3076,6 +3076,28 @@ class Tests(dbusmock.DBusTestCase):
         self.assertEqual(self.get_dbus_dev_property(device, "TimeToFull"), 1800)
         self.assertEqual(self.get_dbus_dev_property(device, "TimeToEmpty"), 0)
 
+    def test_macsmc_kernel_time_on_display_device(self):
+        """Desktops show the display device, it must agree with its only battery"""
+        device = self.add_kernel_time_battery(power="2000000", empty="3600", full="1800")
+        self.assertEqual(self.get_dbus_dev_property(device, "TimeToEmpty"), 3600)
+        self.assertEqual(self.get_dbus_display_property("TimeToEmpty"), 3600)
+
+        path = "/sys/class/power_supply/macsmc-battery"
+        self.testbed.set_attribute(path, "status", "Charging")
+        self.testbed.uevent(path, "change")
+        time.sleep(0.5)
+        self.assertEqual(self.get_dbus_dev_property(device, "TimeToFull"), 1800)
+        self.assertEqual(self.get_dbus_display_property("TimeToFull"), 1800)
+        self.assertEqual(self.get_dbus_display_property("TimeToEmpty"), 0)
+
+        # Without an estimate of the kernel both fall back to the power.
+        self.testbed.set_attribute(path, "time_to_full_now", "0")
+        self.testbed.uevent(path, "change")
+        time.sleep(0.5)
+        fallback = self.get_dbus_dev_property(device, "TimeToFull")
+        self.assertGreater(fallback, 1800)
+        self.assertEqual(self.get_dbus_display_property("TimeToFull"), fallback)
+
     def test_macsmc_kernel_time_invalid_falls_back(self):
         device = self.add_kernel_time_battery(empty="not-a-number", power="2000000")
         self.assertGreater(self.get_dbus_dev_property(device, "TimeToEmpty"), 0)
