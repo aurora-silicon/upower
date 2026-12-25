@@ -74,6 +74,7 @@ struct _UpDeviceSupplyBattery
 	guint			 supported_charge_types;
 	gboolean		 charge_threshold_by_charge_type;
 	gboolean		 shown_invalid_voltage_warning;
+	gboolean		 shown_unreadable_warning;
 	gboolean		 ignore_system_percentage;
 	gboolean		 support_charge_limit;
 };
@@ -402,6 +403,28 @@ up_device_supply_battery_read_kernel_time (GUdevDevice *native, const gchar *att
 	return seconds;
 }
 
+/* Whether the kernel has charge values for this battery but fails to read all of them. */
+static gboolean
+up_device_supply_battery_is_unreadable (GUdevDevice *native)
+{
+	static const gchar * const attributes[] = { "capacity", "energy_now", "energy_avg", "charge_now" };
+	gboolean failed = FALSE;
+
+	for (guint i = 0; i < G_N_ELEMENTS (attributes); i++) {
+		g_autofree gchar *path = g_build_filename (g_udev_device_get_sysfs_path (native), attributes[i], NULL);
+		g_autofree gchar *text = NULL;
+		g_autoptr(GError) error = NULL;
+
+		if (g_file_get_contents (path, &text, NULL, &error))
+			return FALSE;
+
+		if (!g_error_matches (error, G_FILE_ERROR, G_FILE_ERROR_NOENT))
+			failed = TRUE;
+	}
+
+	return failed;
+}
+
 static gboolean
 up_device_supply_battery_refresh (UpDevice *device,
 				  UpRefreshReason reason)
@@ -418,6 +441,24 @@ up_device_supply_battery_refresh (UpDevice *device,
 	g_autofree gchar *capacity_level = NULL;
 
 	native = G_UDEV_DEVICE (up_device_get_native (device));
+
+	/* A failed read says nothing about the charge. Taken as 0 it would look like
+	 * an empty battery, so keep the last values and try again at the next poll. */
+	if (up_device_supply_battery_is_unreadable (native)) {
+		gint poll_timeout;
+
+		if (!self->shown_unreadable_warning) {
+			g_warning ("the kernel cannot read the charge of %s, keeping the last values",
+				   g_udev_device_get_name (native));
+			self->shown_unreadable_warning = TRUE;
+		}
+
+		g_object_get (self, "poll-timeout", &poll_timeout, NULL);
+		if (poll_timeout == 0)
+			g_object_set (self, "poll-timeout", UP_DAEMON_SHORT_TIMEOUT, NULL);
+		return TRUE;
+	}
+	self->shown_unreadable_warning = FALSE;
 
 	/*
 	 * Reload battery information.
