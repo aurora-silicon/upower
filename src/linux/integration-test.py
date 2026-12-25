@@ -2956,7 +2956,7 @@ class Tests(dbusmock.DBusTestCase):
         self.stop_daemon()
 
     def add_kernel_time_battery(self, name="macsmc-battery", status="Discharging",
-                                empty="3600", full="0", power="0", capacity="80"):
+                                empty="3600", full="0", power="0", capacity="80", warns=False):
         attrs = ["type", "Battery", "present", "1", "model_name", "synthetic",
                  "status", status, "energy_full", "40000000", "energy_full_design", "40000000",
                  "energy_now", "32000000", "voltage_now", "12000000", "capacity", capacity,
@@ -2966,7 +2966,7 @@ class Tests(dbusmock.DBusTestCase):
         if full is not None:
             attrs += ["time_to_full_now", full]
         self.testbed.add_device("power_supply", name, None, attrs, [])
-        self.start_daemon()
+        self.start_daemon(warns=warns)
         devices = self.proxy.EnumerateDevices()
         self.assertEqual(len(devices), 1)
         return devices[0]
@@ -2985,6 +2985,80 @@ class Tests(dbusmock.DBusTestCase):
         self.assertEqual(self.get_dbus_dev_property(device, "State"), UP_DEVICE_STATE_DISCHARGING)
         self.assertEqual(self.get_dbus_dev_property(device, "TimeToEmpty"), 3600)
         self.assertEqual(self.get_dbus_dev_property(device, "TimeToFull"), 0)
+
+    def set_battery_readable(self, readable, attributes, name="macsmc-battery"):
+        """Let reads of these attributes fail, or work again"""
+        path = f"/sys/class/power_supply/{name}"
+        real = os.path.realpath(self.testbed.get_root_dir() + path)
+        for attribute, value in attributes.items():
+            if readable:
+                os.rmdir(os.path.join(real, attribute))
+                self.testbed.set_attribute(path, attribute, value)
+            else:
+                # The attribute stays, but reading a directory is an error.
+                os.unlink(os.path.join(real, attribute))
+                os.mkdir(os.path.join(real, attribute))
+        self.testbed.uevent(path, "change")
+        time.sleep(0.5)
+
+    def test_battery_read_errors_keep_the_last_values(self):
+        """A battery the kernel cannot read is not an empty battery"""
+        charge = {"capacity": "80", "energy_now": "32000000"}
+        others = {"status": "Discharging", "energy_full": "40000000",
+                  "energy_full_design": "40000000", "voltage_now": "12000000"}
+        device = self.add_kernel_time_battery(warns=True)
+
+        def check(percentage, energy):
+            self.assertEqual(self.get_dbus_dev_property(device, "IsPresent"), True)
+            self.assertEqual(self.get_dbus_dev_property(device, "Percentage"), percentage)
+            self.assertEqual(self.get_dbus_dev_property(device, "Energy"), energy)
+            self.assertEqual(self.get_dbus_dev_property(device, "EnergyFull"), 40.0)
+            self.assertEqual(self.get_dbus_dev_property(device, "State"), UP_DEVICE_STATE_DISCHARGING)
+            self.assertEqual(self.get_dbus_dev_property(device, "WarningLevel"), UP_DEVICE_LEVEL_NONE)
+            self.assertEqual(self.get_dbus_display_property("Percentage"), percentage)
+            self.assertEqual(self.get_dbus_display_property("State"), UP_DEVICE_STATE_DISCHARGING)
+            self.assertEqual(self.get_dbus_display_property("WarningLevel"), UP_DEVICE_LEVEL_NONE)
+
+        check(80.0, 32.0)
+        self.set_battery_readable(False, {**charge, **others})
+        check(80.0, 32.0)
+
+        # The driver answers again.
+        charge = {"capacity": "75", "energy_now": "30000000"}
+        self.set_battery_readable(True, {**charge, **others})
+        check(75.0, 30.0)
+
+    def test_battery_read_errors_need_every_charge_value(self):
+        """One charge value that can still be read is enough"""
+        device = self.add_kernel_time_battery()
+        self.set_battery_readable(False, {"capacity": "80"})
+        self.testbed.set_attribute("/sys/class/power_supply/macsmc-battery", "energy_now", "20000000")
+        self.testbed.uevent("/sys/class/power_supply/macsmc-battery", "change")
+        time.sleep(0.5)
+        self.assertEqual(self.get_dbus_dev_property(device, "Percentage"), 50.0)
+        self.assertEqual(self.get_dbus_dev_property(device, "Energy"), 20.0)
+
+    def test_battery_read_errors_at_start(self):
+        """Without any earlier value the battery is unknown, not empty"""
+        charge = {"capacity": "80", "energy_now": "32000000"}
+        self.testbed.add_device(
+            "power_supply", "macsmc-battery", None,
+            ["type", "Battery", "present", "1", "model_name", "synthetic",
+             "status", "Discharging", "energy_full", "40000000",
+             "energy_full_design", "40000000", "energy_now", "32000000",
+             "voltage_now", "12000000", "capacity", "80"], [])
+        self.set_battery_readable(False, charge)
+        self.start_daemon(warns=True)
+        devices = self.proxy.EnumerateDevices()
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(self.get_dbus_dev_property(devices[0], "State"), UP_DEVICE_STATE_UNKNOWN)
+        self.assertEqual(self.get_dbus_dev_property(devices[0], "IsPresent"), False)
+        self.assertEqual(self.get_dbus_display_property("WarningLevel"), UP_DEVICE_LEVEL_NONE)
+
+        self.set_battery_readable(True, charge)
+        self.assertEqual(self.get_dbus_dev_property(devices[0], "IsPresent"), True)
+        self.assertEqual(self.get_dbus_dev_property(devices[0], "Percentage"), 80.0)
+        self.assertEqual(self.get_dbus_dev_property(devices[0], "State"), UP_DEVICE_STATE_DISCHARGING)
 
     def test_macsmc_kernel_time_charge_units(self):
         """Kernel estimates coexist with charge-based capacity and live limits."""
