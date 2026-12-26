@@ -310,11 +310,12 @@ out:
 	}
 
 	/* calculate a quick and dirty time remaining value
-	 * NOTE: Keep in sync with per-battery estimation code! */
+	 * NOTE: Keep in sync with per-battery estimation code!
+	 * A single battery already has its own estimate, which the kernel may have given. */
 	if (energy_rate_total > 0) {
-		if (state_total == UP_DEVICE_STATE_DISCHARGING)
+		if (state_total == UP_DEVICE_STATE_DISCHARGING && (num_batteries != 1 || time_to_empty_total <= 0))
 			time_to_empty_total = SECONDS_PER_HOUR * (energy_total / energy_rate_total);
-		else if (state_total == UP_DEVICE_STATE_CHARGING)
+		else if (state_total == UP_DEVICE_STATE_CHARGING && (num_batteries != 1 || time_to_full_total <= 0))
 			time_to_full_total = SECONDS_PER_HOUR * ((energy_full_total - energy_total) / energy_rate_total);
 	}
 
